@@ -1,5 +1,6 @@
 \documentclass[UTF8,a4paper,11pt,fontset=fandol]{ctexart}
 \usepackage[margin=25mm]{geometry}
+\usepackage{fvextra}
 
 \setlength{\parskip}{0.4em}
 \ctexset{section = {
@@ -49,5 +50,206 @@
 修改圈数时也要检查进入转圈状态的条件。T3 虽然在原图上走遍了道路，
 走进死路时的表现却说明回溯还需要单独验证。到了 T4，我把寻路、计时和结算
 分开检查，因此能具体判断每一步的行为是否符合预期。
+
+\clearpage
+\section*{附录\quad T4 的 \texttt{main()} 函数}
+\begingroup
+\setmonofont{DejaVuSansMono.ttf}
+\xeCJKDeclareCharClass{CJK}{"2460 -> "2462}
+\begin{Verbatim}[fontsize=\small,baselinestretch=1,breaklines,breakanywhere,numbers=left,numbersep=8pt]
+int main()
+{
+    // 开一个窗口，并把刷新上限设成每秒 60 帧（下面主循环会解释"帧"是什么）。
+    sf::RenderWindow window(sf::VideoMode({unsigned(BOARD_W + HUD_W), unsigned(BOARD_H)}),
+                            "Arknights");
+    window.setFramerateLimit(60);
+    loadAssets();                 // 载入字体/贴图（只需一次）
+
+    // ========================================================
+    //  游戏数据与状态  ——  你写代码时会用到的，就是下面这些普通变量
+    // ========================================================
+
+    //  地图：一个字符网格。map[行][列] 就是那一格的地形字符：
+    //     'S' 出怪口     'E' 终点（蓝门，敌人想去的地方）
+    //     '#' 道路（敌人能走的地面）
+    //     'P' 高台 / '.' 障碍  ——  敌人都【不能】走（'P' 将来用来放远程干员，是后面任务的事）
+    std::vector<std::string> map = {
+        ".PPPPPPP.",
+        "E#P#####.",
+        ".###P###S",
+        ".PPPPPPP.",
+    };
+
+    // 关卡进度 / 结束状态
+    int  life = 3;                // 剩余生命：敌人溜进蓝门就降低，归零判负
+    int  remainingEnemies = 1;    // 场上还剩几个敌人：死一个 -1，归零判胜
+    int  enemiesTotal     = 1;    // 本关敌人总数；
+    bool gameOver = false;        // 游戏是否已结束（结束后就不再更新、画面定格）
+    bool victory  = false;        // 结束时的结果：true=胜利, false=失败
+
+    // 敌人（源石虫）：M1 全场只有这一个敌人
+    int   enemyRow = 0, enemyCol = 0;   // 初始化时从地图找到出怪口 S
+    bool  enemyAlive = true;            // 是否还在场上（到终点或被消灭后变 false）
+    float stepTimer  = 0.f;             // "走格计时器"：攒时间用，见下面主循环的说明
+    const float STEP_TIME = 1.0f;       // 每走一格要花几秒（调大走得慢、调小走得快）
+ 
+    // ╔════════════════ 待完成：定义变量 ════════════════╗
+    // 如果你需要定义额外变量来实现移动逻辑，就定义在这里
+
+    const int C_BaseDamage = 1; // 源石虫进蓝门一次扣多少生命
+    using Cell = std::pair<int, int>;
+    const auto FindShortestPath = [](const std::vector<std::string>& levelMap) -> std::vector<Cell>
+    {
+        // 一张图有一个 S 和一个 E。每行单独检查长度，地图尺寸由内容决定。
+        const Cell C_Unvisited = {-1, -1};
+        Cell start = C_Unvisited, goal = C_Unvisited;
+        std::vector<std::vector<Cell>> previous;
+        for (int row = 0; row < int(levelMap.size()); ++row)
+        {
+            previous.emplace_back(levelMap[row].size(), C_Unvisited);
+            for (int col = 0; col < int(levelMap[row].size()); ++col)
+            {
+                if (levelMap[row][col] == 'S') start = {row, col};
+                if (levelMap[row][col] == 'E') goal = {row, col};
+            }
+        }
+        if (start == C_Unvisited || goal == C_Unvisited) return {};
+
+        // 每次向外扩一格。入队时记下上一格，既防止重复入队，也能用来还原路线。
+        constexpr int C_Directions[4][2] = {{0, -1}, {-1, 0}, {0, 1}, {1, 0}};
+        std::queue<Cell> pending;
+        previous[start.first][start.second] = start;
+        pending.push(start);
+        while (!pending.empty())
+        {
+            const auto [row, col] = pending.front();
+            pending.pop();
+            if (Cell{row, col} == goal) break;
+
+            for (const auto& direction : C_Directions)
+            {
+                const int nextRow = row + direction[0];
+                const int nextCol = col + direction[1];
+                if (nextRow < 0 || nextRow >= int(levelMap.size()) ||
+                    nextCol < 0 || nextCol >= int(levelMap[nextRow].size())) continue;
+                const char tile = levelMap[nextRow][nextCol];
+                if ((tile != '#' && tile != 'E') ||
+                    previous[nextRow][nextCol] != C_Unvisited) continue;
+                previous[nextRow][nextCol] = {row, col};
+                pending.emplace(nextRow, nextCol);
+            }
+        }
+        if (previous[goal.first][goal.second] == C_Unvisited) return {};
+
+        // 从 E 沿上一格倒推到 S，再反转成实际行走顺序。
+        std::vector<Cell> path;
+        for (Cell cell = goal; cell != start; cell = previous[cell.first][cell.second])
+            path.push_back(cell);
+        path.push_back(start);
+        std::reverse(path.begin(), path.end());
+        return path;
+    };
+
+    const auto path = FindShortestPath(map);
+    std::size_t nextStep = 1; // 路线第 0 格就是出生点
+    if (path.empty())
+    {
+        enemyAlive = false;
+        std::cerr << "No route from S to E.\n";
+    }
+    else
+    {
+        enemyRow = path.front().first;
+        enemyCol = path.front().second;
+    }
+
+    // ╚════════════════ 定义变量到此为止 ════════════════╝
+
+    sf::Clock clock;              // 计时器，用来量"每一帧过了多少秒"
+
+    // ========================================================
+    //  游戏主循环：游戏里的"时间"，就是靠这个 while 循环流动起来的
+    //  ------------------------------------------------------
+    //  程序不是"从上到下执行一遍就结束"，而是靠下面这个 while 循环【一圈又一圈】
+    //  地重复运行，直到你关掉窗口。每重复一圈叫做一"帧"(frame)。
+    //  我们把刷新上限设成 60（setFramerateLimit(60)），所以这个循环大约【每秒转 60 圈】，
+    //  每圈约 1/60 ≈ 0.016 秒。每一圈都做三件事：
+    //     ① 处理事件（比如你点了窗口的关闭按钮）
+    //     ② 更新游戏世界一点点（按"过了多久"让敌人往前挪）——这就是"时间在流逝"
+    //     ③ 把整个画面重画一遍
+    //  每圈只动一点点、又画得飞快，一圈圈连起来看，就成了流畅的动画。
+    // ========================================================
+    while (window.isOpen())
+    {
+        // ① 处理事件：SFML 3 里 pollEvent() 返回 std::optional<sf::Event>
+        while (const std::optional<sf::Event> event = window.pollEvent())
+        {
+            if (event->is<sf::Event::Closed>())
+                window.close();
+        }
+
+        // dt = 距离上一圈过了多少"秒"（大约 0.016）。这是"时间"的最小单位。
+        float dt = clock.restart().asSeconds();
+
+        // ② 更新游戏世界（只在游戏进行中；胜/负后画面定格）
+        //  目标：让敌人（源石虫）从出生点 S 一步步沿着道路('#')走到终点 E（蓝门）。
+        //
+        //  你手上的"工具"（就是上面刚声明的那些变量）：
+        //    • enemyRow, enemyCol  —— 敌人现在的行、列。【改这两个数，敌人就移动】
+        //    • map[行][列]         —— 查某格地形：'#''S''E' 能走，'P''.' 不能走
+        //    • stepTimer, STEP_TIME —— 控制节奏；enemyAlive/life/remainingEnemies —— 到终点后要更新
+        //
+        //  为什么要用 stepTimer？——如果每一帧都走一格，一秒就走 60 格，敌人会"biu"一下
+        //  瞬间冲到终点。所以我们【把 dt 一点点攒进 stepTimer，攒够 STEP_TIME 秒(=1秒)才走一格】，
+        //  这样不管电脑快慢，敌人都稳定地"每秒走一格"。
+        //
+        bool shouldMove = false;                     // 本帧是否需要移动一步
+        if (!gameOver && enemyAlive)
+        {
+            stepTimer += dt;                     // 把这一帧的时间攒进计时器
+            shouldMove = (stepTimer >= STEP_TIME); // 攒够 1 秒 → 走一格
+        }
+
+        if (shouldMove)
+        {
+            stepTimer -= STEP_TIME;
+            if (nextStep == path.size()) // 最后一格的滑行动画已经播完 → 溜进蓝门
+            {
+                enemyAlive = false;
+                life = std::max(0, life - C_BaseDamage);
+                --remainingEnemies;
+                shouldMove = false;
+            }
+        }
+
+        if (shouldMove) // 进行移动
+        {
+            // ╔════════════════ 待完成：移动代码 ════════════════╗
+            enemyRow = path[nextStep].first;
+            enemyCol = path[nextStep].second;
+            ++nextStep;
+            // ╚════════════════ 移动代码到此为止 ════════════════╝
+        }
+
+        if (!gameOver)
+        {
+            // 引擎：胜负判定（每帧检查；这两行不用改）
+            if (life <= 0)                  { gameOver = true; victory = false; }   // 生命归零 → 失败
+            else if (remainingEnemies <= 0) { gameOver = true; victory = true;  }   // 敌人清空 → 胜利
+        }
+
+        // ③ 重画整个画面（引擎）：清屏 → 按当前数据画地图/敌人/文字 → 显示
+        window.clear(sf::Color(0, 0, 40));
+        drawMap(window, map);
+        drawEnemy(window, map, enemyAlive, enemyRow, enemyCol, stepTimer, STEP_TIME);
+        drawTopStatus(window, enemiesTotal, remainingEnemies, life);
+        drawHud(window);
+        if (gameOver) drawGameOver(window, victory);
+        window.display();
+    }
+    return 0;
+}
+\end{Verbatim}
+\endgroup
 
 \end{document}
