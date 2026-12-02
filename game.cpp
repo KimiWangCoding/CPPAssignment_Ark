@@ -151,19 +151,18 @@ void Operator::takeDamage(const CombatStats& attackStats)
 
 // ---------- Game：编排 ----------
 
-// 安排有时间间隔的 2 波：第1波 3 源石虫；第2波 1 源石虫 + 2 士兵（共 6）。
 // 复用「step<0 = 还没进场」的机制：越晚出场的敌人，初始 step 越负。同波内每个错开
 // 「前一个的每格用时」（前一个走出 S 后下一个才进，不在 S 堆叠）；第2波整体再晚 WAVE_GAP。
 void Game::spawnWaves()
 {
     enemies.clear();
-    int w1[] = { ENEMY_SLUG, ENEMY_SLUG, ENEMY_SLUG };          // 第1波
-    int w2[] = { ENEMY_SLUG, ENEMY_SOLDIER, ENEMY_SOLDIER };    // 第2波
+    const int w1[] = { ENEMY_SLUG, ENEMY_SLUG, C_EnemyHound, ENEMY_SLUG };
+    const int w2[] = { C_EnemyHound, ENEMY_SLUG, ENEMY_SOLDIER, C_EnemyHound, ENEMY_SOLDIER };
     float t = 0.f; int id = 0;
     for (int k : w1) { enemies.push_back(Enemy(2, 8, k, id++, -t)); t += Enemy::stepTimeOf(k); }
     t += WAVE_GAP;                                              // 两波之间留间隔
     for (int k : w2) { enemies.push_back(Enemy(2, 8, k, id++, -t)); t += Enemy::stepTimeOf(k); }
-    remainingEnemies = int(enemies.size());                    // 共 6
+    remainingEnemies = int(enemies.size());
     enemiesTotal     = int(enemies.size());                    // 记住总数
 }
 

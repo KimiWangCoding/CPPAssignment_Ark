@@ -58,8 +58,9 @@ int computeDamage(const CombatStats& a, const CombatStats& d);
 
 // ---------- 敌人数据表（仿 OP_DEF：一敌一行）----------
 // 敌人：源石虫 / 士兵。加敌人只加一行：名字 / 美术文件名 / 血量 / 移速 / 战斗属性。
-const int ENEMY_TYPES = 2;
+const int ENEMY_TYPES = 3;
 const int ENEMY_SLUG = 0, ENEMY_SOLDIER = 1;
+constexpr int C_EnemyHound = 2;
 
 struct EnemyDef {
     const char* name;      // 敌人名（源石虫/士兵）——自文档，暂不显示
@@ -74,6 +75,7 @@ struct EnemyDef {
 const EnemyDef ENEMY_DEF[ENEMY_TYPES] = {
     { "源石虫", "slug",    550,  1.7f, sf::Color(220,  60,  60), { 130, 1.7f, 0, false,   0, 0.20f } },  // ENEMY_SLUG
     { "士兵",   "soldier", 1650, 2.3f, sf::Color(150, 150, 160), { 200, 2.0f, 0, false, 100, 0.00f } },  // ENEMY_SOLDIER
+    { "猎犬",   "hound",   420,  0.95f, sf::Color(154, 95, 67),  { 110, 1.3f, 0, false,  25, 0.00f } },
 };
 
 // 干员编号（type，= OP_DEF 的下标；按干员名命名）。
