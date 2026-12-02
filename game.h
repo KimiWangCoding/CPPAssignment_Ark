@@ -77,8 +77,8 @@ const EnemyDef ENEMY_DEF[ENEMY_TYPES] = {
 };
 
 // 干员编号（type，= OP_DEF 的下标；按干员名命名）。
-const int OP_COUNTS  = 3;   // ★M3 任务⑤：加入艾雅法拉后，这里改回 4
-const int OP_RANGERS = 0, OP_NOIRCORNE = 1, OP_DURIN = 2;   // ★任务⑤：再补一个 OP_EYJAFJALLA = 3
+const int OP_COUNTS  = 4;
+const int OP_RANGERS = 0, OP_NOIRCORNE = 1, OP_DURIN = 2, OP_EYJAFJALLA = 3;
 
 // 职业常量（干员的「职业」；OP_DEF.role 用它，canPlaceHere 也据此定站位）。
 const int OP_SNIPER = 0, OP_DEFENDER = 1, OP_CASTER = 2;
@@ -104,10 +104,7 @@ const OperatorDef OP_DEF[OP_COUNTS] = {
     { "巡林者",   OP_SNIPER,   "rangers",    15, 1000, { 200, 1.7f, 2, false,  50, 0.00f }, true,  1 },  // OP_RANGERS（狙击→高台，箭矢转向）
     { "黑角",     OP_DEFENDER, "noircorne",  10, 2400, { 100, 2.5f, 0, false, 150, 0.00f }, false, 3 },  // OP_NOIRCORNE（重装→地面，近战无弹道，挡 3 个）
     { "杜林",     OP_CASTER,   "durin",      20, 1300, { 150, 2.0f, 1, true,    0, 0.00f }, false, 1 },  // OP_DURIN（术师→高台，法球不转）
-    // ★★★ M3 任务⑤：在这里加入第 4 个干员「艾雅法拉」（术师，走高台，发不旋转的火球）★★★
-    //   步骤：① 上面 OP_COUNTS 改成 4、补常量 OP_EYJAFJALLA = 3；② 在此加一行 OperatorDef 数据
-    //   （职业 OP_CASTER、asset "eyjafjalla"、自拟费用/血量/战斗属性/阻挡数）。
-    //   美术按名派生：放好 graphics/operator/eyjafjalla_{fig,model}.png 与 graphics/effect/eyjafjalla_hit.png 即可，前端一行不用改。
+    { "艾雅法拉", OP_CASTER,   "eyjafjalla", 22, 1400, { 250, 2.0f, 1, true,    0, 0.20f }, false, 1 },
 };
 
 

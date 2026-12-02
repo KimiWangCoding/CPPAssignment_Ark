@@ -17,7 +17,6 @@
 #include "game.h"
 #include <cmath>
 #include <algorithm>
-#include <cstdlib>   // std::rand / RAND_MAX（任务③ 的随机占位用）
 
 
 // 伤害公式（工具，声明在 game.h）：物理 = 攻击力 - 目标防御；法术 = 攻击力 ×(1 - 目标法抗)；都不低于攻击力的 5%。
@@ -70,12 +69,15 @@ float Enemy::hpRatio() const { return float(hp) / float(maxHp); }
 
 // ★★★ M3 任务③ · 攻击节奏：Enemy::attackReady ★★★
 // 目标：先衰减出手动画 atkAnim，再累加攻击计时器 atkTimer，攒够「自己的攻击间隔 cs.interval」就返回 true（进行一次攻击）并在攻击计时器中扣除攻击间隔（开始准备下次攻击）。
-//   现在是【占位】：每帧以 dt/5 的概率随机决定出手 → 平均每 5 秒打一次（随机、没按 cs.interval，也没管 atkAnim）。
 bool Enemy::attackReady(float dt)
 {
-    if (atkAnim > 0.f) { atkAnim -= dt; if (atkAnim < 0.f) atkAnim = 0.f; } //更新出手动画，无需修改
-    // 待完成：修改为按照攻击间隔判断当前帧是否进行攻击
-    return (float(std::rand()) / float(RAND_MAX)) < dt / 5.f;
+    atkAnim = std::max(0.f, atkAnim - dt);
+    atkTimer += dt;
+    if (atkTimer < cs.interval)
+        return false;
+
+    atkTimer -= cs.interval;
+    return true;
 }
 
 // 出手 / 待机（配合 attackReady 用）【已给，不用改】
@@ -84,10 +86,11 @@ void Enemy::holdAttack() { atkTimer = cs.interval; }                    // 没�
 
 // ★★★ M3 任务④ · 挨打：Enemy::takeDamage ★★★
 // 目标：用已给的工具 computeDamage(atk, cs) 算出实际伤害，从 hp 里扣掉；hp<=0 就把 alive 置 false（下场）。
-//   现在是空的：敌人不掉血、打不死。
-void Enemy::takeDamage(const CombatStats& atk)
+void Enemy::takeDamage(const CombatStats& attackStats)
 {
-    //待完成
+    hp = std::max(0, hp - computeDamage(attackStats, cs));
+    if (hp == 0)
+        alive = false;
 }
 
 
@@ -95,12 +98,11 @@ void Enemy::takeDamage(const CombatStats& atk)
 
 // ★★★ M3 任务① · 干员构造函数 Operator::Operator ★★★
 // 目标：用成员初始化列表，从 OP_DEF[op_id] 取这个干员的 血量/费用/名字/战斗属性/阻挡数 来初始化，落在r行c列位置。
-//   现在是空构造函数：干员成员全走 game.h 里的默认值（落在 (0,0)、100 血、名字 "?"、射程 1）——
-//   能编译能跑，但每个干员都长一样、落点也不对。你要把它写对。
-//   ★参考上面【已给】的 Enemy 构造函数：它就是「: row(r), col(c), ... hp(ENEMY_DEF[t].maxHp), ... {}」的同款写法。
-Operator::Operator(int r, int c, int op_id)
+Operator::Operator(int _row, int _col, int _id)
+    : row(_row), col(_col), id(_id),
+      hp(OP_DEF[_id].maxHp), maxHp(OP_DEF[_id].maxHp), cost(OP_DEF[_id].cost),
+      name(OP_DEF[_id].name), cs(OP_DEF[_id].cs), blockCount(OP_DEF[_id].block)
 {
-    //待完成
 }
 
 
@@ -112,11 +114,10 @@ int         Operator::role  (int op_id) { return OP_DEF[op_id].role; }   // 职�
 
 // ★★★ M3 任务② · 索敌之二：Operator::inRange ★★★
 // 目标：判断敌人 e 是否落在本干员攻击范围内。
-//   现在直接返回 false：所以干员永远索不到目标、不会开火。
-bool Operator::inRange(const Enemy& e) const
+bool Operator::inRange(const Enemy& enemy) const
 {
-    //待完成：根据干员和敌人所在格子进行判定
-    return false;
+    return std::abs(row - enemy.row) <= cs.rangeRadius &&
+           std::abs(col - enemy.col) <= cs.rangeRadius;
 }
 
 // 血条比例 = 当前血量 / 最大血量（画血条用）。【已给】
@@ -125,12 +126,15 @@ float Operator::hpRatio() const { return float(hp) / float(maxHp); }
 // ★★★ M3 任务③ · 攻击节奏：Operator::attackReady ★★★
 //（和 Enemy::attackReady 是同款——这份「两个类各写一遍」的重复）
 // 目标：先衰减出手动画 atkAnim，再累加攻击计时器 atkTimer，攒够「自己的攻击间隔 cs.interval」就返回 true（进行一次攻击）并在攻击计时器中扣除攻击间隔（开始准备下次攻击）。
-// 目标：atkAnim 衰减 + atkTimer 累加，攒够 cs.interval 返回 true。现在是【占位】随机·平均 5 秒一发。
 bool Operator::attackReady(float dt)
 {
-    if (atkAnim > 0.f) { atkAnim -= dt; if (atkAnim < 0.f) atkAnim = 0.f; } //更新出手动画，无需修改
-    // 待完成：修改为按照攻击间隔判断当前帧是否进行攻击
-    return (float(std::rand()) / float(RAND_MAX)) < dt / 5.f;
+    atkAnim = std::max(0.f, atkAnim - dt);
+    atkTimer += dt;
+    if (atkTimer < cs.interval)
+        return false;
+
+    atkTimer -= cs.interval;
+    return true;
 }
 
 // 出手 / 待机（配合 attackReady 用）【已给，不用改】
@@ -139,10 +143,9 @@ void Operator::holdAttack() { atkTimer = cs.interval; }                    // �
 
 // ★★★ M3 任务④ · 挨打：Operator::takeDamage ★★★（和 Enemy 的几乎一样，只是干员没有 alive 字段）
 // 目标：用 computeDamage(atk, cs) 算实伤，从 hp 里扣掉（干员的倒下由 cullDead 按 hp<=0 处理，这里不用管）。
-//   现在是空的：干员不掉血。
-void Operator::takeDamage(const CombatStats& atk)
+void Operator::takeDamage(const CombatStats& attackStats)
 {
-    // 待完成
+    hp = std::max(0, hp - computeDamage(attackStats, cs));
 }
 
 
@@ -261,20 +264,21 @@ void Game::cullDead()
 
 // ★★★ M3 任务② · 索敌之一：operatorAt ★★★
 // 目标：返回站在 (row,col) 这一格上的干员指针；没有就返回 nullptr。（提示：遍历 operators。）
-//   现在直接返回 nullptr：所以「重装干员挡怪」「敌人打同格干员」都还不生效。
-Operator* Game::operatorAt(int row, int col)
+Operator* Game::operatorAt(int targetRow, int targetCol)
 {
-
-    // 待完成
+    for (Operator& op : operators)
+        if (op.row == targetRow && op.col == targetCol)
+            return &op;
     return nullptr;
 }
 
 // ★★★ M3 任务② · 索敌之三：findEnemyInRange ★★★
 // 目标：返回列表里第一个「活着·已进场·血量>0·在 op 射程内」的敌人（提示：用上面写好的 op.inRange(e) 判断）；没有则 nullptr。
-//   现在直接返回 nullptr：所以干员没有目标、不开火。
 Enemy* Game::findEnemyInRange(const Operator& op)
 {
-    // 待完成
+    for (Enemy& enemy : enemies)
+        if (enemy.alive && enemy.onField() && enemy.hp > 0 && op.inRange(enemy))
+            return &enemy;
     return nullptr;
 }
 
