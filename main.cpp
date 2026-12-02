@@ -18,6 +18,8 @@
 #include <string>
 #include <iostream>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 
 // ============================================================
 //  第一部分 · 游戏数据 + M2 任务
@@ -90,32 +92,63 @@ int operatorCost(int op)
 // 如果格子上有干员，返回 true；否则返回 false。
 bool isCellOccupied(int row, int col)
 {
-    //请补充代码，必要时可删掉下一行
+    // Coordinates are meaningful only for operators currently on the field.
+    for (int op = 0; op < OP_COUNTS; ++op)
+    {
+        if (onField[op] && opRow[op] == row && opCol[op] == col)
+            return true;
+    }
     return false;
 }
 
 // ★任务(2) 放置规则：编号 op 的干员能不能放在 (row,col)？
-//  看它的职业：重装 → 只能放地面 '#'；狙击/术师 → 只能放高台 'P'（。
+//  看它的职业：重装 → 只能放地面 '#'；狙击/术师 → 只能放高台 'P'。
 // 如果能放，返回 true；否则返回 false（地形不对、越界都算不对）。
 bool canPlaceHere(int row, int col, int op)
 {
-    //请补充代码，必要时可删掉下一行
-    return false;
+    // Check indices before reading the map or the operator table.
+    if (op < 0 || op >= OP_COUNTS || row < 0 || row >= GRID_H || col < 0 || col >= GRID_W)
+        return false;
+
+    const char tile = map[row][col];
+    const int role = OP_ROLE[op];
+    return (role == OP_DEFENDER && tile == '#') ||
+           ((role == OP_SNIPER || role == OP_CASTER) && tile == 'P');
 }
 
 // ★任务(3) 上场：让编号 op 的干员上场，落在 (row,col)。
 // 更新 onField / opRow / opCol 三个数组，表示它已经在场上了，并记录位置。
 void placeOperator(int row, int col, int op)
 {
-    //请补充代码
+    // Call after validation; the placement transaction handles the DP deduction.
+    opRow[op] = row;
+    opCol[op] = col;
+    onField[op] = true;
+}
+
+// Validate a card before selecting it, without changing deployment state.
+bool IsOperatorReady(int op)
+{
+    return op >= 0 && op < OP_COUNTS &&
+           !isOpDeployed(op) && opCooldown[op] <= 0.f && dp >= operatorCost(op);
+}
+
+// Share the same non-mutating checks between the drag preview and the actual drop.
+bool CanDeployOperatorAt(int row, int col, int op)
+{
+    return IsOperatorReady(op) && canPlaceHere(row, col, op) && !isCellOccupied(row, col);
 }
 
 // ★任务(4) 部署主逻辑：尝试在 (row,col) 放下编号 op 的干员。
-//  该干员尚未被部署 + 地形合法 + 该格没人 + 部署费用够 → 放下并扣费、返回 true；否则返回 false（不扣费）。
+//  只有部署成功才登记位置和扣除费用。
 bool tryPlaceOperator(int row, int col, int op)
 {
-    //请补充代码，必要时可删掉下一行
-    return false;
+    if (!CanDeployOperatorAt(row, col, op))
+        return false;
+
+    placeOperator(row, col, op);
+    dp -= operatorCost(op);
+    return true;
 }
 
 
@@ -123,7 +156,17 @@ bool tryPlaceOperator(int row, int col, int op)
 // 需要修改的信息数组包括opCooldown / onField等
 bool retreatOperatorAt(int row, int col)
 {
-    //请补充代码，必要时可删掉下一行
+    // Refund half of the cost, rounded down to a whole deployment point.
+    for (int op = 0; op < OP_COUNTS; ++op)
+    {
+        if (!onField[op] || opRow[op] != row || opCol[op] != col)
+            continue;
+
+        dp += operatorCost(op) / 2;
+        opCooldown[op] = DEPLOY_COOLDOWN;
+        onField[op] = false;
+        return true;
+    }
     return false;
 }
 
@@ -169,6 +212,15 @@ int selectedOp = -1;      // 当前选中的干员卡（-1 = 未选）
 
 int   retreatRow = -1, retreatCol = -1;          // 正弹出撤退按钮的干员所在格（-1 = 没有）
 
+// Tracks a left-button gesture until it becomes a click, a drop, or a cancellation.
+struct DeploymentDrag
+{
+    int Operator;
+    sf::Vector2f Origin;
+    sf::Vector2f Cursor;
+    bool Moved = false;
+};
+
 // ---------- 资源（引擎用，请勿修改）----------
 sf::Font    font;
 bool        hasFont = false;
@@ -198,6 +250,7 @@ void drawRetreatButton(sf::RenderWindow& win);
 void drawTopStatus(sf::RenderWindow& win);
 void drawHud(sf::RenderWindow& win);
 void drawDeployPanel(sf::RenderWindow& win);
+void DrawDeploymentPreview(sf::RenderWindow& win, const DeploymentDrag& drag);
 void drawGameOver(sf::RenderWindow& win);
 
 // ---------- 每帧更新（引擎调用）：DP 回升 + 敌人移动 + 判胜负 ----------
@@ -234,6 +287,89 @@ void updateGame(float dt)
     if (life <= 0)                  { gameOver = true; victory = false; }
     else if (remainingEnemies <= 0) { gameOver = true; victory = true;  }
 }
+
+// Convert a point in the game view to (row, col), rejecting HUD and off-board points.
+std::optional<std::pair<int, int>> BoardCellAt(sf::Vector2f position)
+{
+    if (position.x < 0.f || position.x >= BOARD_W || position.y < 0.f || position.y >= BOARD_H)
+        return std::nullopt;
+
+    return std::pair{int(double(position.y) * GRID_H / BOARD_H),
+                     int(double(position.x) * GRID_W / BOARD_W)};
+}
+
+// Handle a left press: confirm retreat, start a card gesture, or interact with a board cell.
+void HandleDeploymentPress(sf::Vector2f position, std::optional<DeploymentDrag>& drag)
+{
+    if (retreatRow >= 0 && retreatButtonRect(retreatRow, retreatCol).contains(position))
+    {
+        retreatOperatorAt(retreatRow, retreatCol);
+        retreatRow = retreatCol = -1;
+        return;
+    }
+
+    for (int op = 0; op < OP_COUNTS; ++op)
+    {
+        if (!deployCardRect(op).contains(position))
+            continue;
+
+        retreatRow = retreatCol = -1;
+        selectedOp = IsOperatorReady(op) ? op : -1;
+        if (selectedOp >= 0)
+            drag = DeploymentDrag{op, position, position};
+        return;
+    }
+
+    if (const auto cell = BoardCellAt(position))
+    {
+        const auto [row, col] = *cell;
+        if (isCellOccupied(row, col))
+        {
+            if (retreatRow == row && retreatCol == col)
+                retreatRow = retreatCol = -1;
+            else
+            {
+                retreatRow = row;
+                retreatCol = col;
+            }
+            selectedOp = -1;
+        }
+        else
+        {
+            retreatRow = retreatCol = -1;
+            if (tryPlaceOperator(row, col, selectedOp))
+                selectedOp = -1;
+        }
+    }
+}
+
+// Ignore small pointer jitter so pressing and releasing a card still selects it.
+void MoveDeploymentDrag(DeploymentDrag& drag, sf::Vector2f position)
+{
+    constexpr float C_DragThreshold = 4.f;
+    const sf::Vector2f offset = position - drag.Origin;
+    drag.Cursor = position;
+    drag.Moved = drag.Moved ||
+                 offset.x * offset.x + offset.y * offset.y >= C_DragThreshold * C_DragThreshold;
+}
+
+// Attempt exactly one deployment on a board release, or leave a clicked card selected.
+void FinishDeploymentDrag(DeploymentDrag& drag, sf::Vector2f position)
+{
+    MoveDeploymentDrag(drag, position);
+    if (const auto cell = BoardCellAt(position))
+    {
+        const auto [row, col] = *cell;
+        tryPlaceOperator(row, col, drag.Operator);
+    }
+    else if (!drag.Moved && deployCardRect(drag.Operator).contains(position))
+    {
+        return;
+    }
+
+    selectedOp = -1;
+}
+
 // ---------- 程序入口 ----------
 int main()
 {
@@ -243,6 +379,7 @@ int main()
 
     loadAssets();          // 载入字体/贴图（一次）
     sf::Clock clock;
+    std::optional<DeploymentDrag> drag;
 
     while (window.isOpen())
     {
@@ -250,68 +387,51 @@ int main()
         while (const std::optional<sf::Event> event = window.pollEvent())
         {
             if (event->is<sf::Event::Closed>())
-                window.close();
-
-            // 鼠标左键：撤退按钮 / 干员卡 / 棋盘，分情况处理。
-            if (const auto* mb = event->getIf<sf::Event::MouseButtonPressed>())
             {
-                if (mb->button == sf::Mouse::Button::Left && !gameOver)
+                window.close();
+                break;
+            }
+
+            if (gameOver)
+                continue;
+
+            if (event->is<sf::Event::FocusLost>() || event->is<sf::Event::MouseLeft>())
+            {
+                if (drag)
                 {
-                    float mx = float(mb->position.x);
-                    float my = float(mb->position.y);
-
-                    // 1) 撤退按钮正弹着且点在按钮上 → 确认撤退（移走干员 + 进入再部署冷却）
-                    if (retreatRow >= 0 &&
-                        retreatButtonRect(retreatRow, retreatCol).contains(sf::Vector2f{mx, my}))
-                    {
-                        retreatOperatorAt(retreatRow, retreatCol);
-                        retreatRow = retreatCol = -1;
-                    }
-                    else
-                    {
-                        // 2) 点干员卡 → 选中（顺便收起撤退按钮）
-                        bool hitCard = false;
-                        for (int op = 0; op < OP_COUNTS; op++)
-                            if (deployCardRect(op).contains(sf::Vector2f{mx, my}))
-                            {
-                                selectedOp = op;
-                                retreatRow = retreatCol = -1;
-                                hitCard = true;
-                                break;
-                            }
-
-                        // 3) 点棋盘
-                        if (!hitCard && mx < BOARD_W && my < BOARD_H)
-                        {
-                            int col = int(mx / CELL_W);
-                            int row = int(my / CELL_H);
-
-                            // 3a) 点到已部署的干员 → 切换它头顶的撤退按钮（再点同一个 = 收起）
-                            if (isCellOccupied(row, col))
-                            {
-                                if (retreatRow == row && retreatCol == col)
-                                    retreatRow = retreatCol = -1;
-                                else { retreatRow = row; retreatCol = col; }
-                                selectedOp = -1;                 // 撤退与部署互斥
-                            }
-                            // 3b) 点空格子：收起撤退按钮；选了卡且过了「同一干员唯一 + 冷却」门槛就部署
-                            else
-                            {
-                                retreatRow = retreatCol = -1;
-                                if (selectedOp >= 0 &&
-                                    !isOpDeployed(selectedOp) &&
-                                    opCooldown[selectedOp] <= 0.f &&
-                                    tryPlaceOperator(row, col, selectedOp))
-                                    selectedOp = -1;             // 部署成功 → 取消选中
-                            }
-                        }
-                    }
+                    drag.reset();
+                    selectedOp = -1;
+                }
+            }
+            else if (const auto* pressed = event->getIf<sf::Event::MouseButtonPressed>())
+            {
+                if (pressed->button == sf::Mouse::Button::Left && !drag)
+                    HandleDeploymentPress(window.mapPixelToCoords(pressed->position), drag);
+            }
+            else if (const auto* moved = event->getIf<sf::Event::MouseMoved>())
+            {
+                if (drag)
+                    MoveDeploymentDrag(*drag, window.mapPixelToCoords(moved->position));
+            }
+            else if (const auto* released = event->getIf<sf::Event::MouseButtonReleased>())
+            {
+                if (released->button == sf::Mouse::Button::Left && drag)
+                {
+                    FinishDeploymentDrag(*drag, window.mapPixelToCoords(released->position));
+                    drag.reset();
                 }
             }
         }
 
+        if (!window.isOpen()) break;
+
         float dt = clock.restart().asSeconds();
         updateGame(dt);                    // 每帧推进游戏（DP/移动/胜负；M2 不用改它）
+        if (gameOver && drag)
+        {
+            drag.reset();
+            selectedOp = -1;
+        }
 
         // 干员再部署冷却倒计时（引擎维护，学生不用管）
         for (int op = 0; op < OP_COUNTS; op++)
@@ -325,6 +445,7 @@ int main()
         drawTopStatus(window);             // 顶部居中：进度 + 生命
         drawHud(window);
         drawDeployPanel(window);
+        if (drag && drag->Moved) DrawDeploymentPreview(window, *drag);
         if (gameOver) drawGameOver(window);
         window.display();
     }
@@ -592,36 +713,60 @@ void drawGameOver(sf::RenderWindow& win)
     }
 }
 
+// Draw a model or its fallback at the supplied center, including a translucent preview.
+void DrawOperatorModel(sf::RenderWindow& win, int op, sf::Vector2f center, std::uint8_t opacity)
+{
+    if (hasOpModel[op])
+    {
+        sf::Sprite model(opModelTex[op]);
+        const float scale = (CELL_H * 1.7f) / float(opModelTex[op].getSize().y);
+        model.setScale({scale, scale});
+        model.setOrigin(model.getLocalBounds().size / 2.f);
+        model.setPosition(center);
+        model.setColor(sf::Color(255, 255, 255, opacity));
+        win.draw(model);
+    }
+    else
+    {
+        const float size = CELL_H * 0.42f;
+        sf::RectangleShape body({size, size});
+        body.setOrigin({size / 2.f, size / 2.f});
+        sf::Color color = operatorColor(op);
+        color.a = opacity;
+        body.setFillColor(color);
+        body.setOutlineThickness(-2.f);
+        body.setOutlineColor(sf::Color(20, 22, 30, opacity == 255 ? 220 : opacity));
+        body.setPosition(center);
+        win.draw(body);
+    }
+}
+
 // 把已部署的干员画在各自格子中心（有 _model 立绘就用它，否则兜底色块）。
 void drawOperators(sf::RenderWindow& win)
 {
-    for (int op = 0; op < OP_COUNTS; op++)
+    for (int op = 0; op < OP_COUNTS; ++op)
     {
-        if (!onField[op]) continue;
-        sf::Vector2f center = cellCenter(opRow[op], opCol[op]);
-
-        if (hasOpModel[op])
-        {
-            sf::Sprite m(opModelTex[op]);
-            sf::Vector2u ts = opModelTex[op].getSize();
-            float scale = (CELL_H * 1.7f) / float(ts.y);   // Q 版画布带透明留白，缩到约 1.7 格高
-            m.setScale(sf::Vector2f{scale, scale});
-            m.setOrigin(m.getLocalBounds().size / 2.f);
-            m.setPosition(center);
-            win.draw(m);
-        }
-        else
-        {
-            float s = CELL_H * 0.42f;
-            sf::RectangleShape body(sf::Vector2f{s, s});
-            body.setOrigin(sf::Vector2f{s / 2.f, s / 2.f});
-            body.setFillColor(operatorColor(op));
-            body.setOutlineThickness(-2.f);
-            body.setOutlineColor(sf::Color(20, 22, 30, 220));
-            body.setPosition(center);
-            win.draw(body);
-        }
+        if (onField[op])
+            DrawOperatorModel(win, op, cellCenter(opRow[op], opCol[op]), 255);
     }
+}
+
+// Show the current drop target and render the model at the pointer without placing it.
+void DrawDeploymentPreview(sf::RenderWindow& win, const DeploymentDrag& drag)
+{
+    if (const auto cell = BoardCellAt(drag.Cursor))
+    {
+        const auto [row, col] = *cell;
+        const bool valid = CanDeployOperatorAt(row, col, drag.Operator);
+        const sf::Color border = valid ? sf::Color(106, 236, 156) : sf::Color(255, 108, 108);
+        sf::RectangleShape highlight({CELL_W, CELL_H});
+        highlight.setPosition({col * CELL_W, row * CELL_H});
+        highlight.setFillColor(sf::Color(border.r, border.g, border.b, 45));
+        highlight.setOutlineThickness(-3.f);
+        highlight.setOutlineColor(border);
+        win.draw(highlight);
+    }
+    DrawOperatorModel(win, drag.Operator, drag.Cursor, 180);
 }
 
 // 撤退按钮的矩形：浮在 (row,col) 干员头顶（画按钮和判断点击共用）。
@@ -698,7 +843,7 @@ void drawDeployPanel(sf::RenderWindow& win)
         bool  afford  = (dp >= operatorCost(op));
         bool  onField = isOpDeployed(op);        // 已经有一个在场
         float cd      = opCooldown[op];            // 再部署冷却剩余秒数
-        bool  enabled = !onField && cd <= 0.f && afford;
+        bool  enabled = IsOperatorReady(op);
 
         // 卡片底
         sf::RectangleShape card(r.size);
